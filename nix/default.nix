@@ -12,6 +12,11 @@ in
 
     cargoLock.lockFile = ../Cargo.lock;
 
+    postInstall = ''
+      mkdir -p $out/share/hypr
+      $out/bin/hyprscratch install-lua $out/share/hypr/hyprscratch.lua
+    '';
+
     doCheck = false;
 
     meta = {
