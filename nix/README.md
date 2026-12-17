@@ -15,7 +15,9 @@ inputs = {
 
 ```nix
 {inputs, pkgs, ...}: {
-  home.packages = [inputs.hyprscratch.packages.${pkgs.system}.default];
+  home.packages = [
+    inputs.hyprscratch.packages.${pkgs.stdenv.hostPlatform.system}.default
+  ];
 
   # or
 
@@ -26,11 +28,24 @@ inputs = {
       btop = {
         class = "btop";
         command = "kitty --title btop -e btop";
-        rules = "size 85% 85%";
-        options = "cover persist sticky";
+        rules.size = ["85%" "85%"];
+        options = {
+          cover = true;
+          persist = true;
+          sticky = true;
+        };
       };
     };
   };
+
+  wayland.windowManager.hyprland.settings.bind = [
+    {
+      _args = [
+        "SUPER + B"
+        (lib.generators.mkLuaInline "hsc.toggle('btop')")
+      ];
+    }
+  ];
 }
 ```
 
