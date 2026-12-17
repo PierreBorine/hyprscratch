@@ -4,41 +4,35 @@ self: {
   lib,
   ...
 }: let
-  inherit (lib.modules) mkIf;
-  inherit (lib.options) mkOption mkEnableOption literalExpression;
-  inherit (lib.hm.generators) toHyprconf;
-  inherit (lib.meta) getExe;
-  inherit
-    (lib.types)
-    package
-    either
-    str
-    attrsOf
-    ;
-
-  cfg = config.programs.hyprscratch;
+  cfg = config.services.hyprscratch;
 in {
-  options.programs.hyprscratch = {
-    enable = mkEnableOption "hyprscratch";
+  options.services.hyprscratch = {
+    enable = lib.mkEnableOption "Hyprscratch, improved scratchpad functionality for Hyprland";
 
-    package = mkOption {
-      type = package;
-      default = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
-      defaultText = literalExpression ''
-        hyprscratch.packages.''${pkgs.stdenv.hostPlatform.system}.default
-      '';
-      description = ''
-        Hyprscratch package to use. Defaults to the one provided by the flake.
-      '';
-    };
+    package = lib.mkPackageOption self.packages.${pkgs.stdenv.hostPlatform.system} "hyprscratch" {nullable = true;};
 
-    settings = mkOption {
-      type = attrsOf (either str (attrsOf str));
+    settings = lib.mkOption {
+      type = with lib.types; let
+        valueType =
+          nullOr (oneOf [
+            bool
+            int
+            float
+            str
+            path
+            (attrsOf valueType)
+            (listOf valueType)
+          ])
+          // {
+            description = "Hyprscratch configuration value";
+          };
+      in
+        valueType;
       default = {};
       description = ''
         Hyprscratch configuration written in Nix.
       '';
-      example = literalExpression ''
+      example = lib.literalExpression ''
         {
           # Optional globals that apply to all scratchpads
           daemon_options = "clean";
@@ -60,30 +54,50 @@ in {
         }
       '';
     };
+
+    systemdTarget = lib.mkOption {
+      type = lib.types.str;
+      default = config.wayland.systemd.target;
+      defaultText = lib.literalExpression "config.wayland.systemd.target";
+      example = "hyprland-session.target";
+      description = "Systemd target to bind to.";
+    };
   };
 
-  config = mkIf cfg.enable {
-    home.packages = [cfg.package];
+  config = lib.mkIf cfg.enable {
+    assertions = [
+      (lib.hm.assertions.assertPlatform "services.hyprscratch" pkgs lib.platforms.linux)
+    ];
 
-    systemd.user.services.hyprscratch = {
-      Install.WantedBy = ["hyprland-session.target"];
+    home.packages = lib.mkIf (cfg.package != null) [cfg.package];
+
+    systemd.user.services.hyprscratch = lib.mkIf (cfg.package != null) {
+      Install.WantedBy = [cfg.systemdTarget];
 
       Unit = {
+        ConditionEnvironment = "WAYLAND_DISPLAY";
         Description = "Hyprscratch: Improved scratchpad functionality for Hyprland";
-        PartOf = ["hyprland-session.target"];
-        After = ["hyprland-session.target"];
+        After = [cfg.systemdTarget];
+        PartOf = [cfg.systemdTarget];
+        X-Restart-Triggers = lib.mkIf (cfg.settings != {}) [
+          "${config.xdg.configFile."hypr/hyprscratch.conf".source}"
+        ];
       };
 
       Service = {
-        Type = "simple";
-        Restart = "on-failure";
-        RestartSec = "5s";
-        ExecStart = "${getExe cfg.package} init";
+        ExecStart = "${lib.getExe cfg.package} init";
+        Restart = "always";
+        RestartSec = "10";
       };
     };
 
-    xdg.configFile."hypr/hyprscratch.conf" = mkIf (cfg.settings != {}) {
-      text = toHyprconf {attrs = cfg.settings;};
+    xdg.configFile."hypr/hyprscratch.conf" = lib.mkIf (cfg.settings != {}) {
+      # Hyprscratch resolves a group's `name` only against scratchpads defined above it.
+      text = let
+        groups = lib.filterAttrs (name: _: lib.hasPrefix "group:" name) cfg.settings;
+      in
+        lib.hm.generators.toHyprconf {attrs = removeAttrs cfg.settings (lib.attrNames groups);}
+        + lib.hm.generators.toHyprconf {attrs = groups;};
     };
   };
 }
